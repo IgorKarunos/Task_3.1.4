@@ -1,48 +1,66 @@
 package ru.kata.spring.boot_security.demo.service;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import ru.kata.spring.boot_security.demo.dto.DTOUser;
+import ru.kata.spring.boot_security.demo.model.Role;
 import ru.kata.spring.boot_security.demo.model.User;
 import ru.kata.spring.boot_security.demo.repository.RoleRepository;
 import ru.kata.spring.boot_security.demo.repository.UserRepository;
+import org.springframework.transaction.annotation.Transactional;
 
+
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Service
+@Transactional
 public class UserServiceImpl implements UserService {
-
-    private static final Logger logger = LoggerFactory.getLogger(UserServiceImpl.class);
-
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
+    private final RoleService roleService;
 
     @Autowired
     public UserServiceImpl(UserRepository userRepository,
-                           RoleRepository roleRepository,
-                           PasswordEncoder passwordEncoder) {
+                                  RoleRepository roleRepository,
+                                  PasswordEncoder passwordEncoder,
+                                  RoleService roleService) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
+        this.roleService = roleService;
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        return userRepository.findByEmailWithRoles(email)
-                .orElseThrow(() -> new UsernameNotFoundException(
-                        "Пользователь с email '" + email + "' не найден"
-                ));
+        User user = userRepository.findByEmail(email);
+        if (user == null) {
+            throw new UsernameNotFoundException("Пользователь не найден: " + email);
+        }
+        user.getRoles().size();
+        return user;
     }
 
     @Override
-    @Transactional(readOnly = true)
+    public User createUser(DTOUser dto) {
+        Set<Role> roles = new HashSet<>(roleService.getRolesByIds(dto.getRolesSelected()));
+        User user = new User();
+        user.setName(dto.getName());
+        user.setEmail(dto.getEmail());
+        user.setPassword(passwordEncoder.encode(dto.getPassword()));
+        user.setRoles(roles);
+        return userRepository.save(user);
+    }
+
+    @Override
+    @Transactional
     public List<User> getAllUsers() {
         return userRepository.findAll();
     }
@@ -52,40 +70,36 @@ public class UserServiceImpl implements UserService {
     public void saveUser(User user) {
         user.setPassword(passwordEncoder.encode(user.getPassword()));
         userRepository.save(user);
-        logger.info("Пользователь создан: {}", user.getEmail());
     }
 
     @Override
     @Transactional
-    public void updateUser(User user) {
-        User existingUser = userRepository.findById(user.getId())
-                .orElseThrow(() -> new IllegalArgumentException("Пользователь не найден"));
+    public User updateUser(DTOUser dto) {
+        User existingUser = userRepository.findById(dto.getId())
+                .orElseThrow(() -> new RuntimeException("Пользователь не найден"));
 
-        existingUser.setName(user.getName());
-        existingUser.setEmail(user.getEmail());
+        existingUser.setName(dto.getName());
+        existingUser.setEmail(dto.getEmail());
 
-        if (user.getPassword() != null && !user.getPassword().isBlank()) {
-            existingUser.setPassword(passwordEncoder.encode(user.getPassword()));
-            logger.debug("Пароль пользователя {} был обновлён", existingUser.getEmail());
+        if (dto.getPassword() != null && !dto.getPassword().trim().isEmpty()) {
+            existingUser.setPassword(passwordEncoder.encode(dto.getPassword()));
         }
 
-        if (user.getRoles() != null && !user.getRoles().isEmpty()) {
-            existingUser.setRoles(user.getRoles());
-        }
 
-        userRepository.save(existingUser);
-        logger.info("Пользователь обновлён: {}", existingUser.getEmail());
+        Set<Role> roles = new HashSet<>(roleService.getRolesByIds(dto.getRolesSelected()));
+        existingUser.setRoles(roles);
+
+        return userRepository.save(existingUser);
     }
 
     @Override
     @Transactional
     public void deleteUser(Long id) {
         userRepository.deleteById(id);
-        logger.info("Пользователь удалён: id={}", id);
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public User getUser(Long id) {
         return userRepository.findById(id).orElse(null);
     }
@@ -93,6 +107,28 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true)
     public User findByEmail(String email) {
-        return userRepository.findByEmailWithRoles(email).orElse(null);
+        User user = userRepository.findByEmail(email);
+        if (user != null) {
+            user.getRoles().size(); // Принудительная инициализация ролей (если lazy)
+        }
+        return user;
+    }
+
+    @Override
+    public List<Role> getAllRoles() {
+        return roleRepository.findAll();
+    }
+
+    public User getCurrentUser() {
+        // Получаем аутентифицированного пользователя из контекста
+        Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+
+        if (principal instanceof UserDetails) {
+            UserDetails currentUserDetails = (UserDetails) principal;
+            // Ищем пользователя по email, который хранится в контексте безопасности
+            return userRepository.findByEmail(currentUserDetails.getUsername());
+        } else {
+            throw new RuntimeException("User is not authenticated"); // Если пользователь не аутентифицирован
+        }
     }
 }

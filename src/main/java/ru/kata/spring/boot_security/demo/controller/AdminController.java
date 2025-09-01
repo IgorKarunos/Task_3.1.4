@@ -1,72 +1,92 @@
 package ru.kata.spring.boot_security.demo.controller;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Controller;
-import org.springframework.ui.Model;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import ru.kata.spring.boot_security.demo.dto.DTOUser;
 import ru.kata.spring.boot_security.demo.model.Role;
 import ru.kata.spring.boot_security.demo.model.User;
 import ru.kata.spring.boot_security.demo.service.RoleService;
 import ru.kata.spring.boot_security.demo.service.UserService;
 
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
-@Controller
+@RestController
 @RequestMapping("/admin")
 public class AdminController {
-
-    private static final Logger logger = LoggerFactory.getLogger(AdminController.class);
-
     private final UserService userService;
     private final RoleService roleService;
 
+    @Autowired
     public AdminController(UserService userService, RoleService roleService) {
         this.userService = userService;
         this.roleService = roleService;
     }
 
-    @GetMapping
-    public String adminPage(Model model) {
-        model.addAttribute("users", userService.getAllUsers());
-        model.addAttribute("user", new User());
-        model.addAttribute("allRoles", roleService.getAllRoles());
-        return "admin";
+    @GetMapping("")
+    public ResponseEntity<Void> redirectToAdminPage() {
+        // Перенаправление на /admin/index.html
+        HttpHeaders headers = new HttpHeaders();
+        headers.add("Location", "/admin/index.html");
+        return new ResponseEntity<>(headers, HttpStatus.FOUND);
     }
 
-    @PostMapping
-    public String createUser(@ModelAttribute("user") User user,
-                             @RequestParam(value = "roles", required = false) List<Long> roleIds) {
-        if (roleIds != null) {
-            List<Role> roles = roleService.getRolesByIds(roleIds);
-            user.setRoles(new HashSet<>(roles));
-        } else {
-            user.setRoles(new HashSet<>());
+    @GetMapping("/")
+    public ResponseEntity<Map<String, Object>> adminPage() {
+        Map<String, Object> response = new HashMap<>();
+        response.put("users", userService.getAllUsers());
+        response.put("allRoles", roleService.getAllRoles());
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/users")
+    public ResponseEntity<?> createUser(@RequestBody DTOUser dto) {
+        try {
+            User createdUser = userService.createUser(dto);
+            return ResponseEntity.ok(createdUser);
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body("Ошибка создания пользователя");
         }
-        userService.saveUser(user);
-        logger.info("Создан новый пользователь: {}", user.getEmail());
-        return "redirect:/admin";
     }
 
-    @PostMapping("/edit")
-    public String updateUser(@ModelAttribute("user") User user,
-                             @RequestParam(value = "roles", required = false) List<Long> roleIds) {
-        if (roleIds != null) {
-            List<Role> roles = roleService.getRolesByIds(roleIds);
-            user.setRoles(new HashSet<>(roles));
-        } else {
-            user.setRoles(new HashSet<>());
+    @PutMapping("/users/{id}")
+    public ResponseEntity<User> updateUser(@PathVariable Long id, @RequestBody DTOUser dto) {
+        if (!id.equals(dto.getId())) {
+            return ResponseEntity.badRequest().build();
         }
-        userService.updateUser(user);
-        logger.info("Пользователь обновлён: {}", user.getEmail());
-        return "redirect:/admin";
+        try {
+            User updatedUser = userService.updateUser(dto);
+            return ResponseEntity.ok(updatedUser);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.notFound().build();
+        } catch (Exception e) {
+            return ResponseEntity.status(500).build();
+        }
     }
 
-    @DeleteMapping("/delete/{id}")
-    public String deleteUser(@PathVariable("id") Long id) {
+    @GetMapping("/users")
+    public ResponseEntity<List<User>> getAllUsers() {
+        return ResponseEntity.ok(userService.getAllUsers());
+    }
+
+    @DeleteMapping("/users/{id}")
+    public ResponseEntity<Void> deleteUser(@PathVariable Long id) {
         userService.deleteUser(id);
-        logger.info("Пользователь удалён: id={}", id);
-        return "redirect:/admin";
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/roles")
+    public ResponseEntity<List<Role>> getAllRoles() {
+        return ResponseEntity.ok(userService.getAllRoles());
+    }
+
+    @GetMapping("/users/{id}")
+    public ResponseEntity<User> getUser(@PathVariable Long id) {
+        User user = userService.getUser(id);
+        return user != null ? ResponseEntity.ok(user) : ResponseEntity.notFound().build();
     }
 }
