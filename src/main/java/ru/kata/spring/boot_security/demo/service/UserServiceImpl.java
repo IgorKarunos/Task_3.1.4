@@ -6,21 +6,20 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import ru.kata.spring.boot_security.demo.dto.DTOUser;
 import ru.kata.spring.boot_security.demo.model.Role;
 import ru.kata.spring.boot_security.demo.model.User;
 import ru.kata.spring.boot_security.demo.repository.RoleRepository;
 import ru.kata.spring.boot_security.demo.repository.UserRepository;
-import org.springframework.transaction.annotation.Transactional;
-
 
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
 @Service
-@Transactional
 public class UserServiceImpl implements UserService {
+
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final PasswordEncoder passwordEncoder;
@@ -28,9 +27,9 @@ public class UserServiceImpl implements UserService {
 
     @Autowired
     public UserServiceImpl(UserRepository userRepository,
-                                  RoleRepository roleRepository,
-                                  PasswordEncoder passwordEncoder,
-                                  RoleService roleService) {
+                           RoleRepository roleRepository,
+                           PasswordEncoder passwordEncoder,
+                           RoleService roleService) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.passwordEncoder = passwordEncoder;
@@ -38,17 +37,14 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
-        User user = userRepository.findByEmail(email);
-        if (user == null) {
-            throw new UsernameNotFoundException("Пользователь не найден: " + email);
-        }
-        user.getRoles().size();
-        return user;
+        return userRepository.findByEmailWithRoles(email)
+                .orElseThrow(() -> new UsernameNotFoundException("Пользователь не найден: " + email));
     }
 
     @Override
+    @Transactional
     public User createUser(DTOUser dto) {
         Set<Role> roles = new HashSet<>(roleService.getRolesByIds(dto.getRolesSelected()));
         User user = new User();
@@ -60,7 +56,7 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public List<User> getAllUsers() {
         return userRepository.findAll();
     }
@@ -85,7 +81,6 @@ public class UserServiceImpl implements UserService {
             existingUser.setPassword(passwordEncoder.encode(dto.getPassword()));
         }
 
-
         Set<Role> roles = new HashSet<>(roleService.getRolesByIds(dto.getRolesSelected()));
         existingUser.setRoles(roles);
 
@@ -99,7 +94,7 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    @Transactional
+    @Transactional(readOnly = true)
     public User getUser(Long id) {
         return userRepository.findById(id).orElse(null);
     }
@@ -107,28 +102,23 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional(readOnly = true)
     public User findByEmail(String email) {
-        User user = userRepository.findByEmail(email);
-        if (user != null) {
-            user.getRoles().size(); // Принудительная инициализация ролей (если lazy)
-        }
-        return user;
+        return userRepository.findByEmailWithRoles(email).orElse(null);
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<Role> getAllRoles() {
         return roleRepository.findAll();
     }
 
+    @Override
     public User getCurrentUser() {
-        // Получаем аутентифицированного пользователя из контекста
         Object principal = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-
-        if (principal instanceof UserDetails) {
-            UserDetails currentUserDetails = (UserDetails) principal;
-            // Ищем пользователя по email, который хранится в контексте безопасности
-            return userRepository.findByEmail(currentUserDetails.getUsername());
+        if (principal instanceof UserDetails currentUserDetails) {
+            return userRepository.findByEmailWithRoles(currentUserDetails.getUsername())
+                    .orElseThrow(() -> new RuntimeException("Пользователь не найден"));
         } else {
-            throw new RuntimeException("User is not authenticated"); // Если пользователь не аутентифицирован
+            throw new RuntimeException("User is not authenticated");
         }
     }
 }
